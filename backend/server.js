@@ -39,268 +39,268 @@ const expo = new Expo();
 connectDB();
 
 // -------------------- USER SCHEMA --------------------
-const userSchema = new mongoose.Schema({
-  email: { type: String, required: true, unique: true },
-  password: { type: String, required: true },
-  verified: { type: Boolean, default: false },
+// const userSchema = new mongoose.Schema({
+//   email: { type: String, required: true, unique: true },
+//   password: { type: String, required: true },
+//   verified: { type: Boolean, default: false },
 
-  // Profile Fields
-  name: String,
-  bloodGroup: String,
-  phone: String,
-  address: String,
-  parentPhone: String,
+//   // Profile Fields
+//   name: String,
+//   bloodGroup: String,
+//   phone: String,
+//   address: String,
+//   parentPhone: String,
 
-  createdAt: { type: Date, default: Date.now },
-});
+//   createdAt: { type: Date, default: Date.now },
+// });
 
-// const User = mongoose.model("User", userSchema);
+// // const User = mongoose.model("User", userSchema);
 
-// -------------------- EMAIL TRANSPORTER --------------------
-const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-});
+// // -------------------- EMAIL TRANSPORTER --------------------
+// const transporter = nodemailer.createTransport({
+//   service: "gmail",
+//   auth: {
+//     user: process.env.EMAIL_USER,
+//     pass: process.env.EMAIL_PASS,
+//   },
+// });
 
-// -------------------- JWT MIDDLEWARE --------------------
-// function authMiddleware(req, res, next) {
-//   const token = req.headers.authorization;
-//   if (!token) return res.status(401).json({ error: "No token provided" });
+// // -------------------- JWT MIDDLEWARE --------------------
+// // function authMiddleware(req, res, next) {
+// //   const token = req.headers.authorization;
+// //   if (!token) return res.status(401).json({ error: "No token provided" });
+
+// //   try {
+// //     const decoded = jwt.verify(token, process.env.JWT_SECRET);
+// //     req.user = decoded;
+// //     next();
+// //   } catch {
+// //     res.status(401).json({ error: "Invalid token" });
+// //   }
+// // }
+
+// // ===================== AUTH ROUTES =====================
+
+// // -------- SIGNUP --------
+// app.post("/v1/auth/signup", async (req, res) => {
+//   try {
+
+//     const { name, email, password } = req.body;
+
+//     if (!email || !password) {
+//       return res.status(400).json({ error: "Email and password required" });
+//     }
+
+//     const normalizedEmail = email.toLowerCase();
+
+//     let user = await User.findOne({ email: normalizedEmail });
+
+//     if (!user) {
+
+//       const hashed = await bcrypt.hash(password, 10);
+
+//       user = await User.create({
+//         name: name || normalizedEmail.split("@")[0],
+//         email: normalizedEmail,
+//         password: hashed,
+//         verified: password === "google-auth" ? true : false
+//       });
+
+//       if (password !== "google-auth") {
+
+//         const token = jwt.sign(
+//           { id: user._id },
+//           process.env.JWT_SECRET,
+//           { expiresIn: "1d" }
+//         );
+
+//         const verifyLink = `http://localhost:4000/v1/auth/verify/${token}`;
+
+//         await transporter.sendMail({
+//           from: process.env.EMAIL_USER,
+//           to: normalizedEmail,
+//           subject: "Verify your CrashGuard Account",
+//           html: `
+//             <h2>CrashGuard Email Verification</h2>
+//             <p>Click below to verify your account:</p>
+//             <a href="${verifyLink}">${verifyLink}</a>
+//           `,
+//         });
+
+//         return res.json({
+//           message: "Signup successful. Check your email to verify.",
+//         });
+
+//       }
+
+//     }
+
+//     const authToken = jwt.sign(
+//       { id: user._id },
+//       process.env.JWT_SECRET,
+//       { expiresIn: "7d" }
+//     );
+
+//     res.json({
+//       message: "Login successful",
+//       token: authToken,
+//       user
+//     });
+
+//   } catch (err) {
+
+//     res.status(500).json({ error: err.message });
+
+//   }
+// });
+
+
+// // -------- VERIFY EMAIL --------
+// app.get("/v1/auth/verify/:token", async (req, res) => {
+//   try {
+//     const decoded = jwt.verify(req.params.token, process.env.JWT_SECRET);
+
+//     await User.findByIdAndUpdate(decoded.id, {
+//       verified: true,
+//     });
+
+//     res.send("✅ Email verified successfully. You can now login.");
+
+//   } catch {
+//     res.status(400).send("Invalid or expired verification link.");
+//   }
+// });
+
+
+// // -------- LOGIN --------
+// app.post("/v1/auth/login", async (req, res) => {
+//   try {
+//     const { email, password } = req.body;
+
+//     const user = await User.findOne({
+//       email: email.toLowerCase(),
+//     });
+
+//     if (!user)
+//       return res.status(400).json({ error: "Invalid credentials" });
+
+//     if (!user.verified)
+//       return res.status(400).json({ error: "Email not verified" });
+
+//     const match = await bcrypt.compare(password, user.password);
+
+//     if (!match)
+//       return res.status(400).json({ error: "Invalid credentials" });
+
+//     const token = jwt.sign(
+//       { id: user._id },
+//       process.env.JWT_SECRET
+//     );
+
+//     res.json({
+//       token,
+//       message: "Login successful",
+//     });
+
+//   } catch (err) {
+//     res.status(500).json({ error: err.message });
+//   }
+// });
+
+
+// // -------- FORGOT PASSWORD --------
+// app.post("/v1/auth/forgot", async (req, res) => {
+
+//   const { email } = req.body;
+
+//   const user = await User.findOne({ email });
+
+//   if (!user)
+//     return res.status(400).json({ error: "User not found" });
+
+//   const token = jwt.sign(
+//     { id: user._id },
+//     process.env.JWT_SECRET,
+//     { expiresIn: "15m" }
+//   );
+
+//   const link = `http://localhost:4000/reset/${token}`;
+
+//   await transporter.sendMail({
+//     to: email,
+//     from: process.env.EMAIL_USER,
+//     subject: "Reset Password",
+//     html: `<a href="${link}">Reset Password</a>`,
+//   });
+
+//   res.json({ message: "Reset email sent" });
+// });
+
+
+// // -------- GET PROFILE --------
+// app.get("/v1/auth/profile", async (req, res) => {
 
 //   try {
+
+//     const token = req.headers.authorization;
+
 //     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-//     req.user = decoded;
-//     next();
-//   } catch {
-//     res.status(401).json({ error: "Invalid token" });
+
+//     const user = await User.findById(decoded.id).select("-password");
+
+//     res.json(user);
+
+//   } catch (err) {
+
+//     res.status(401).json({ error: "Unauthorized" });
+
 //   }
-// }
 
-// ===================== AUTH ROUTES =====================
+// });
 
-// -------- SIGNUP --------
-app.post("/v1/auth/signup", async (req, res) => {
-  try {
 
-    const { name, email, password } = req.body;
+// // -------- UPDATE PROFILE --------
+// app.put("/v1/auth/profile", async (req, res) => {
 
-    if (!email || !password) {
-      return res.status(400).json({ error: "Email and password required" });
-    }
+//   try {
 
-    const normalizedEmail = email.toLowerCase();
+//     const token = req.headers.authorization;
 
-    let user = await User.findOne({ email: normalizedEmail });
+//     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    if (!user) {
+//     const {
+//       name,
+//       bloodGroup,
+//       phone,
+//       address,
+//       parentPhone
+//     } = req.body;
 
-      const hashed = await bcrypt.hash(password, 10);
+//     const user = await User.findByIdAndUpdate(
 
-      user = await User.create({
-        name: name || normalizedEmail.split("@")[0],
-        email: normalizedEmail,
-        password: hashed,
-        verified: password === "google-auth" ? true : false
-      });
+//       decoded.id,
 
-      if (password !== "google-auth") {
+//       {
+//         name,
+//         bloodGroup,
+//         phone,
+//         address,
+//         parentPhone
+//       },
 
-        const token = jwt.sign(
-          { id: user._id },
-          process.env.JWT_SECRET,
-          { expiresIn: "1d" }
-        );
+//       { returnDocument: "after" }
 
-        const verifyLink = `http://localhost:4000/v1/auth/verify/${token}`;
+//     ).select("-password");
 
-        await transporter.sendMail({
-          from: process.env.EMAIL_USER,
-          to: normalizedEmail,
-          subject: "Verify your CrashGuard Account",
-          html: `
-            <h2>CrashGuard Email Verification</h2>
-            <p>Click below to verify your account:</p>
-            <a href="${verifyLink}">${verifyLink}</a>
-          `,
-        });
+//     res.json(user);
 
-        return res.json({
-          message: "Signup successful. Check your email to verify.",
-        });
+//   } catch (err) {
 
-      }
+//     res.status(500).json({ error: "Profile update failed" });
 
-    }
+//   }
 
-    const authToken = jwt.sign(
-      { id: user._id },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
-    res.json({
-      message: "Login successful",
-      token: authToken,
-      user
-    });
-
-  } catch (err) {
-
-    res.status(500).json({ error: err.message });
-
-  }
-});
-
-
-// -------- VERIFY EMAIL --------
-app.get("/v1/auth/verify/:token", async (req, res) => {
-  try {
-    const decoded = jwt.verify(req.params.token, process.env.JWT_SECRET);
-
-    await User.findByIdAndUpdate(decoded.id, {
-      verified: true,
-    });
-
-    res.send("✅ Email verified successfully. You can now login.");
-
-  } catch {
-    res.status(400).send("Invalid or expired verification link.");
-  }
-});
-
-
-// -------- LOGIN --------
-app.post("/v1/auth/login", async (req, res) => {
-  try {
-    const { email, password } = req.body;
-
-    const user = await User.findOne({
-      email: email.toLowerCase(),
-    });
-
-    if (!user)
-      return res.status(400).json({ error: "Invalid credentials" });
-
-    if (!user.verified)
-      return res.status(400).json({ error: "Email not verified" });
-
-    const match = await bcrypt.compare(password, user.password);
-
-    if (!match)
-      return res.status(400).json({ error: "Invalid credentials" });
-
-    const token = jwt.sign(
-      { id: user._id },
-      process.env.JWT_SECRET
-    );
-
-    res.json({
-      token,
-      message: "Login successful",
-    });
-
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-
-// -------- FORGOT PASSWORD --------
-app.post("/v1/auth/forgot", async (req, res) => {
-
-  const { email } = req.body;
-
-  const user = await User.findOne({ email });
-
-  if (!user)
-    return res.status(400).json({ error: "User not found" });
-
-  const token = jwt.sign(
-    { id: user._id },
-    process.env.JWT_SECRET,
-    { expiresIn: "15m" }
-  );
-
-  const link = `http://localhost:4000/reset/${token}`;
-
-  await transporter.sendMail({
-    to: email,
-    from: process.env.EMAIL_USER,
-    subject: "Reset Password",
-    html: `<a href="${link}">Reset Password</a>`,
-  });
-
-  res.json({ message: "Reset email sent" });
-});
-
-
-// -------- GET PROFILE --------
-app.get("/v1/auth/profile", async (req, res) => {
-
-  try {
-
-    const token = req.headers.authorization;
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    const user = await User.findById(decoded.id).select("-password");
-
-    res.json(user);
-
-  } catch (err) {
-
-    res.status(401).json({ error: "Unauthorized" });
-
-  }
-
-});
-
-
-// -------- UPDATE PROFILE --------
-app.put("/v1/auth/profile", async (req, res) => {
-
-  try {
-
-    const token = req.headers.authorization;
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    const {
-      name,
-      bloodGroup,
-      phone,
-      address,
-      parentPhone
-    } = req.body;
-
-    const user = await User.findByIdAndUpdate(
-
-      decoded.id,
-
-      {
-        name,
-        bloodGroup,
-        phone,
-        address,
-        parentPhone
-      },
-
-      { returnDocument: "after" }
-
-    ).select("-password");
-
-    res.json(user);
-
-  } catch (err) {
-
-    res.status(500).json({ error: "Profile update failed" });
-
-  }
-
-});
+// });
 
 //**************************************************************************************************************** */
 
@@ -1004,6 +1004,7 @@ app.get("/v1/events/nearby", (req, res) => {
 
   return res.json({ ok: true, found: false, radius_m: radius });
 });
+
 
 // -------------------- Listen --------------------
 app.listen(4000, "0.0.0.0", () => {

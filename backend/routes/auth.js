@@ -8,6 +8,7 @@ const nodemailer = require("nodemailer");
 const User = require("../models/User");
 const authMiddleware = require("../middleware/auth");
 
+
 // ================= EMAIL TRANSPORT =================
 
 const transporter = nodemailer.createTransport({
@@ -26,7 +27,8 @@ router.post("/signup", async (req, res) => {
 
   try {
 
-    const { email, password } = req.body || {};
+    // const { email, password } = req.body || {};
+    const { name, email, password } = req.body || {};
 
     if (!email || !password) {
       return res.status(400).json({
@@ -46,6 +48,7 @@ router.post("/signup", async (req, res) => {
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await User.create({
+      name,
       email: email.toLowerCase(),
       password: hashedPassword,
     });
@@ -57,7 +60,8 @@ router.post("/signup", async (req, res) => {
     );
 
     const verifyLink =
-      `http://localhost:4000/v1/auth/verify/${token}`;
+  `http://10.121.183.124:4000/v1/auth/verify/${token}`;
+      // `http://localhost:4000/v1/auth/verify/${token}`;
 
     await transporter.sendMail({
       from: process.env.EMAIL_USER,
@@ -84,41 +88,15 @@ router.post("/signup", async (req, res) => {
 });
 
 // ======================================================
-// VERIFY EMAIL
-// ======================================================
-
-router.get("/verify/:token", async (req, res) => {
-
-  try {
-
-    const decoded = jwt.verify(
-      req.params.token,
-      process.env.JWT_SECRET
-    );
-
-    await User.findByIdAndUpdate(decoded.id, {
-      verified: true,
-    });
-
-    res.send("✅ Email verified successfully. You can now login.");
-
-  } catch (err) {
-
-    res.status(400).send("Invalid or expired verification link.");
-
-  }
-
-});
-
-// ======================================================
 // LOGIN
 // ======================================================
 
 router.post("/login", async (req, res) => {
 
   try {
-
-    const { email, password } = req.body;
+    const { name, email, password } = req.body;
+    // const { email, password } = req.body;
+    // const { email, password } = req.body || {};
 
     const user = await User.findOne({
       email: email.toLowerCase(),
@@ -146,7 +124,7 @@ router.post("/login", async (req, res) => {
     });
 
   } catch (err) {
-
+    console.log("Signup error:", err);
     res.status(500).json({ error: err.message });
 
   }
