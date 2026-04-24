@@ -1,12 +1,14 @@
-import { View, StyleSheet } from "react-native";
+import { View, StyleSheet, Platform, Text } from "react-native";
 import MapView, { Marker } from "react-native-maps";
 import { useEffect, useState } from "react";
 import axios from "axios";
+import { API_BASE_URL } from "../constants/api";
 
-const API = "http://10.121.183.124:4000";
+const API = API_BASE_URL;
 const eventId = "e_test123";
 
 export default function LiveTrack(){
+  const canUseNativeMap = Platform.OS !== "android";
 
   const [location,setLocation] = useState({
     lat:30.7046,
@@ -39,22 +41,30 @@ export default function LiveTrack(){
 
     <View style={styles.container}>
 
-      <MapView
-        style={{flex:1}}
-        region={{
-          latitude:location.lat,
-          longitude:location.lng,
-          latitudeDelta:0.01,
-          longitudeDelta:0.01
-        }}
-      >
+      {canUseNativeMap ? (
+        <MapView
+          style={{flex:1}}
+          region={{
+            latitude:location.lat,
+            longitude:location.lng,
+            latitudeDelta:0.01,
+            longitudeDelta:0.01
+          }}
+        >
 
-        <Marker coordinate={{
-          latitude:location.lat,
-          longitude:location.lng
-        }}/>
+          <Marker coordinate={{
+            latitude:location.lat,
+            longitude:location.lng
+          }}/>
 
-      </MapView>
+        </MapView>
+      ) : (
+        <View style={styles.fallbackMap}>
+          <Text style={styles.fallbackTitle}>Live map preview unavailable on this Android build.</Text>
+          <Text style={styles.fallbackCoords}>Lat: {location.lat.toFixed(5)}</Text>
+          <Text style={styles.fallbackCoords}>Lng: {location.lng.toFixed(5)}</Text>
+        </View>
+      )}
 
     </View>
 
@@ -63,5 +73,24 @@ export default function LiveTrack(){
 }
 
 const styles = StyleSheet.create({
-  container:{ flex:1 }
+  container:{ flex:1 },
+  fallbackMap:{
+    flex:1,
+    justifyContent:"center",
+    alignItems:"center",
+    backgroundColor:"#0F172A",
+    paddingHorizontal:20,
+    gap:8
+  },
+  fallbackTitle:{
+    color:"#F8FAFC",
+    fontSize:16,
+    fontWeight:"700",
+    textAlign:"center"
+  },
+  fallbackCoords:{
+    color:"#CBD5E1",
+    fontSize:14,
+    fontWeight:"600"
+  }
 });

@@ -15,10 +15,9 @@ import { AuthContext } from "../../context/AuthContext";
 import AnimatedButton from "../../components/AnimatedButton";
 import { router } from "expo-router";
 import axios from "axios";
+import { API_BASE_URL } from "../../constants/api";
 
-
-const API = "http://10.121.183.124:4000";
-
+const API = API_BASE_URL;
 export default function Profile() {
 
   const { logout, userToken, user, setUser } = useContext(AuthContext);

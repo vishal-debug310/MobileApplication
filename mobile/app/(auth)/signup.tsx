@@ -6,7 +6,7 @@ import {
   Image,
   ActivityIndicator,
 } from "react-native";
-import { useState, useContext, useEffect } from "react";
+import { useState, useContext, useEffect, useCallback } from "react";
 import { router } from "expo-router";
 import { AuthContext } from "../../context/AuthContext";
 import FloatingInput from "../../components/FloatingInput";
@@ -14,13 +14,14 @@ import GradientButton from "../../components/GradientButton";
 import ParticlesBackground from "../../components/ParticlesBackground";
 import { Ionicons } from "@expo/vector-icons";
 import axios, { AxiosError } from "axios";
+import { API_BASE_URL } from "../../constants/api";
 
 import * as Google from "expo-auth-session/providers/google";
 import * as WebBrowser from "expo-web-browser";
 
 WebBrowser.maybeCompleteAuthSession();
 
-const API = "http://10.121.183.124:4000";
+const API = API_BASE_URL;
 
 export default function Signup() {
 
@@ -43,16 +44,8 @@ export default function Signup() {
       "563810218372-8rfqi2q6c3ekdpo0ih6n0ng32rf5njgs.apps.googleusercontent.com"
   });
 
-  // GOOGLE RESPONSE HANDLE
-  useEffect(() => {
-    if (response?.type === "success") {
-      const { authentication } = response;
-      fetchGoogleUser(authentication?.accessToken);
-    }
-  }, [response]);
-
   // FETCH GOOGLE USER
-  const fetchGoogleUser = async (token: string | undefined) => {
+  const fetchGoogleUser = useCallback(async (token: string | undefined) => {
 
     if (!token) return;
 
@@ -94,7 +87,15 @@ export default function Signup() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [login]);
+
+  // GOOGLE RESPONSE HANDLE
+  useEffect(() => {
+    if (response?.type === "success") {
+      const { authentication } = response;
+      fetchGoogleUser(authentication?.accessToken);
+    }
+  }, [fetchGoogleUser, response]);
 
   const handleSignup = async () => {
 

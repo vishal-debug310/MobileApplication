@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "171940129",
-    "project_id": "crashguard-283cd",
-    "storage_bucket": "crashguard-283cd.firebasestorage.app"
+    "project_number": "189497793877",
+    "project_id": "crashguard-37d40",
+    "storage_bucket": "crashguard-37d40.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:171940129:android:4077d01a9f940f3e190660",
+        "mobilesdk_app_id": "1:189497793877:android:16ea3f9d4e6f022faf23dc",
         "android_client_info": {
           "package_name": "com.anonymous.mobile"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyC2vtIZBV4vGRLeUpoLbtMifQ7OYA9jjCU"
+          "current_key": "AIzaSyCPhskgHMCrn0J7yJ123WIlxMF_p95GLPs"
         }
       ],
       "services": {

@@ -23,7 +23,7 @@ export default function RootLayout() {
 
 function RootNavigator() {
 
-  const { userToken, loading } = useContext(AuthContext);
+  const { loading } = useContext(AuthContext);
 
   if (loading) {
     return (

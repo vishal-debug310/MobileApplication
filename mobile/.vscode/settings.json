@@ -3,5 +3,30 @@
     "source.fixAll": "explicit",
     "source.organizeImports": "explicit",
     "source.sortMembers": "explicit"
-  }
+  },
+  "files.exclude": {
+    "**/android/build": true,
+    "**/android/.gradle": true
+  },
+  "search.exclude": {
+    "**/android/build": true,
+    "**/android/.gradle": true
+  },
+  "java.import.exclusions": [
+    "**/node_modules/**",
+    "**/android/build/**",
+    "**/android/.gradle/**"
+  ],
+  "typescript.tsserver.experimental.enableProjectDiagnostics": false,
+  "json.schemas": [
+    {
+      "fileMatch": [
+        "app.json"
+      ],
+      "schema": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    }
+  ]
 }

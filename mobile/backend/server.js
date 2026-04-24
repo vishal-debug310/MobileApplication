@@ -313,6 +313,11 @@ const civilians = new Map(); // user_id -> { user_id, push_token, location, opt_
 const createEventSchema = z.object({
   type: z.enum(["CRASH", "VOICE_SOS", "MANUAL_SOS"]),
   source: z.enum(["MOBILE", "IOT"]).default("MOBILE"),
+  phone: z.string().trim().min(1).optional(),
+  victim_user_id: z.string().trim().min(1).optional(),
+  victim_name: z.string().trim().min(1).optional(),
+  victim_phone: z.string().trim().min(1).optional(),
+  victim_blood_group: z.string().trim().min(1).optional(),
   location: z.object({ lat: z.number(), lng: z.number() }),
   signals: z
     .object({
@@ -342,6 +347,27 @@ function distanceMeters(a, b) {
   return 2 * R * Math.asin(Math.sqrt(x));
 }
 
+function getDistanceInMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
+function formatDistance(d) {
+  if (d < 1000) return `${Math.round(d)}m`;
+  return `${(d / 1000).toFixed(1)} km`;
+}
+
 /**
  * ✅ OLD logic kept for fallback/testing, but NOT used by default anymore
  * Radius logic: first check 1km; if none, expand to 3km
@@ -360,17 +386,86 @@ function pickRadiusForCivilians(center) {
   return countIn1 > 0 ? r1 : r2;
 }
 
+const PUSH_MAX_RETRIES = 2;
+const PUSH_RETRY_DELAY_MS = 1200;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isValidExpoToken(token) {
+  return (
+    typeof token === "string" &&
+    token.startsWith("ExponentPushToken") &&
+    Expo.isExpoPushToken(token)
+  );
+}
+
+function normalizePushMessage(raw) {
+  const to = typeof raw?.to === "string" ? raw.to.trim() : "";
+  const title = typeof raw?.title === "string" ? raw.title.trim() : "";
+  const body = typeof raw?.body === "string" ? raw.body.trim() : "";
+
+  if (!to) return { ok: false, reason: "missing-token", token: to || null };
+  if (!isValidExpoToken(to)) return { ok: false, reason: "invalid-token", token: to };
+  if (!title || !body) return { ok: false, reason: "empty-message", token: to };
+
+  return {
+    ok: true,
+    message: {
+      to,
+      sound: "default",
+      channelId: "default",
+      title,
+      body,
+      data: raw?.data || {},
+    },
+  };
+}
+
+function getAuthUserIdFromRequest(req) {
+  try {
+    const authHeader = typeof req.headers?.authorization === "string" ? req.headers.authorization.trim() : "";
+    if (!authHeader) return null;
+
+    const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : authHeader;
+    if (!token) return null;
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    return decoded?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizePhone(phone) {
+  if (typeof phone !== "string") return "";
+  return phone.replace(/[^\d+]/g, "").trim();
+}
+
 // -------------------- Push sender (Expo) FULL DEBUG --------------------
 async function sendExpoPush(messages) {
   console.log("====================================");
   console.log(`🚀 Sending ${messages.length} push notifications`);
+  console.log("🚀 Sending to:", new Set(messages.map((m) => m?.to).filter(Boolean)).size, "users");
 
   const valid = [];
   const invalid = [];
+  const seenTokens = new Set();
 
   for (const m of messages) {
-    if (m?.to && Expo.isExpoPushToken(m.to)) valid.push(m);
-    else invalid.push(m?.to || null);
+    const normalized = normalizePushMessage(m);
+    if (normalized.ok) {
+      if (seenTokens.has(normalized.message.to)) {
+        continue;
+      }
+      seenTokens.add(normalized.message.to);
+      valid.push(normalized.message);
+      console.log("Sending push to:", normalized.message.to);
+      console.log("Push sent:", normalized.message.to);
+    } else {
+      invalid.push({ token: normalized.token, reason: normalized.reason });
+    }
   }
 
   console.log(`✅ Valid tokens: ${valid.length}/${messages.length}`);
@@ -395,55 +490,70 @@ async function sendExpoPush(messages) {
   const receipt_errors = [];
 
   for (const chunk of chunks) {
-    try {
-      console.log("📤 Sending chunk to Expo servers...");
-      const ticketChunk = await expo.sendPushNotificationsAsync(chunk);
-      tickets.push(...ticketChunk);
+    let pendingChunk = chunk;
+    let attempt = 0;
 
-      console.log(
-        "🎫 Tickets:",
-        ticketChunk.map((t) => `${t.id || "no-id"}: ${t.status}`)
-      );
+    while (pendingChunk.length > 0 && attempt <= PUSH_MAX_RETRIES) {
+      try {
+        console.log("📤 Sending chunk to Expo servers...");
+        const response = await fetch("https://exp.host/--/api/v2/push/send", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify(pendingChunk),
+        });
 
-      const receiptIds = ticketChunk.map((t) => t.id).filter(Boolean);
+        const responseData = await response.json();
+        console.log("Expo response:", JSON.stringify(responseData, null, 2));
 
-      if (receiptIds.length > 0) {
-        console.log("⏳ Waiting 2 seconds before fetching receipts...");
-        await new Promise((r) => setTimeout(r, 2000));
+        const ticketChunk = Array.isArray(responseData?.data)
+          ? responseData.data
+          : responseData?.data
+          ? [responseData.data]
+          : [];
 
-        const receiptChunks = expo.chunkPushNotificationReceiptIds(receiptIds);
-        for (const rc of receiptChunks) {
-          try {
-            const rmap = await expo.getPushNotificationReceiptsAsync(rc);
-            receipts.push(rmap);
+        console.log(
+          "🎫 Tickets:",
+          ticketChunk.map((t) => `${t?.id || "no-id"}: ${t?.status || "error"}`)
+        );
 
-            for (const [rid, info] of Object.entries(rmap)) {
-              if (info?.status === "error") {
-                receipt_errors.push({
-                  receiptId: rid,
-                  message: info?.message,
-                  details: info?.details || null,
-                });
+        tickets.push(...ticketChunk);
 
-                console.log(
-                  `❌ RECEIPT ERROR rid=${rid} msg=${info?.message} details=${JSON.stringify(
-                    info?.details || {}
-                  )}`
-                );
-              } else {
-                console.log(`📋 Receipt OK rid=${rid}`);
-              }
-            }
-          } catch (e) {
-            console.error("❌ Expo receipt fetch ERROR:", e?.message || e);
+        const retryable = [];
+        ticketChunk.forEach((ticket, index) => {
+          if (!ticket?.id) {
+            console.log("Ticket error:", ticket?.details || null);
+            const ticketErr = ticket?.details?.error || ticket?.message || "unknown-ticket-error";
+            console.log("❌ Expo Error:", ticketErr);
           }
+
+          if (ticket?.status !== "ok" && attempt < PUSH_MAX_RETRIES) {
+            retryable.push(pendingChunk[index]);
+          }
+        });
+
+        pendingChunk = retryable;
+        if (pendingChunk.length > 0 && attempt < PUSH_MAX_RETRIES) {
+          await sleep(PUSH_RETRY_DELAY_MS * (attempt + 1));
         }
+      } catch (e) {
+        console.log("❌ Expo Error:", e?.message || e);
+        if (attempt >= PUSH_MAX_RETRIES) {
+          break;
+        }
+        await sleep(PUSH_RETRY_DELAY_MS * (attempt + 1));
       }
-    } catch (e) {
-      console.error("💥 EXPO SEND ERROR:", e?.message || e);
-      console.error(e);
+
+      attempt += 1;
     }
   }
+
+  const successCount = tickets.filter((ticket) => ticket?.status === "ok").length;
+  const failCount = tickets.length - successCount;
+  console.log("✅ Success:", successCount);
+  console.log("❌ Failed:", failCount);
 
   console.log("====================================");
 
@@ -468,6 +578,41 @@ app.get("/health", (req, res) => {
     helpers: helpers.size,
     events: events.size,
   });
+});
+
+app.post("/v1/push/test", async (req, res) => {
+  const schema = z.object({
+    token: z.string().min(1),
+    title: z.string().min(1).default("Test"),
+    body: z.string().min(1).default("Push working"),
+    data: z.record(z.any()).optional(),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid payload",
+      details: parsed.error.flatten(),
+    });
+  }
+
+  const token = parsed.data.token.trim();
+  if (!token.startsWith("ExponentPushToken") || !Expo.isExpoPushToken(token)) {
+    return res.status(400).json({ error: "Invalid token format" });
+  }
+
+  const result = await sendExpoPush([
+    {
+      to: token,
+      sound: "default",
+      title: parsed.data.title,
+      body: parsed.data.body,
+      data: parsed.data.data || {},
+    },
+  ]);
+
+  console.log("Expo response:", JSON.stringify(result));
+  return res.json({ ok: true, result });
 });
 
 // ✅ Debug endpoint (SUPER useful)
@@ -511,7 +656,7 @@ app.get("/debug/state", (req, res) => {
 // -------------------- EVENTS --------------------
 
 // Create event
-app.post("/v1/events", (req, res) => {
+app.post("/v1/events", async (req, res) => {
 
   const parsed = createEventSchema.safeParse(req.body);
 
@@ -523,6 +668,37 @@ app.post("/v1/events", (req, res) => {
   }
 
   const id = `e_${uuid().slice(0, 8)}`;
+  const victimUserId = getAuthUserIdFromRequest(req) || parsed.data.victim_user_id || null;
+
+  let victimUser = null;
+  try {
+    if (victimUserId) {
+      victimUser = await User.findById(victimUserId).select("name phone bloodGroup");
+    }
+
+    if (!victimUser && parsed.data.phone) {
+      const rawPhone = String(parsed.data.phone);
+      const normalized = normalizePhone(rawPhone);
+      victimUser = await User.findOne({ phone: rawPhone }).select("name phone bloodGroup");
+
+      if (!victimUser && normalized) {
+        victimUser = await User.findOne({ phone: normalized }).select("name phone bloodGroup");
+      }
+
+      if (!victimUser && normalized.length >= 7) {
+        victimUser = await User.findOne({
+          phone: { $regex: `${normalized}$` },
+        }).select("name phone bloodGroup");
+      }
+    }
+  } catch (err) {
+    console.log("Create event victim lookup error", err.message);
+  }
+
+  const resolvedVictimName = victimUser?.name || parsed.data.victim_name || "Not Available";
+  const resolvedVictimPhone =
+    victimUser?.phone || parsed.data.phone || parsed.data.victim_phone || "Not Available";
+  const resolvedVictimBlood = victimUser?.bloodGroup || parsed.data.victim_blood_group || "Not Available";
 
   const event = {
 
@@ -533,8 +709,16 @@ app.post("/v1/events", (req, res) => {
     id,
     status: parsed.data.countdown_sec > 0 ? "COUNTDOWN" : "DISPATCHED",
     created_at: new Date().toISOString(),
+    victim_user_id: victimUserId,
 
     ...parsed.data,
+    lat: parsed.data.location.lat,
+    lng: parsed.data.location.lng,
+    victim_user_id: victimUserId,
+    name: resolvedVictimName,
+    userName: resolvedVictimName,
+    phone: resolvedVictimPhone,
+    bloodGroup: resolvedVictimBlood,
 
 
     // ======================
@@ -560,6 +744,18 @@ app.post("/v1/events", (req, res) => {
     // ======================
 
     last_location_update: null,
+
+    // ======================
+    // HELPER ACK TRACKING
+    // ======================
+
+    victim_push_token: null,
+    family_push_tokens: [],
+    last_family_location_push_at: null,
+    last_family_location: null,
+    helpers_on_way: [],
+    helpers_on_way_count: 0,
+    last_helper_update_at: null,
 
   };
 
@@ -589,6 +785,8 @@ app.post("/v1/events/:id/dispatch", async (req, res) => {
   const event = events.get(req.params.id);
   if (!event) return res.status(404).json({ error: "Not found" });
 
+  const authVictimUserId = getAuthUserIdFromRequest(req);
+
   event.status = "DISPATCHED";
   event.dispatched_at = new Date().toISOString();
   events.set(event.id, event);
@@ -601,6 +799,7 @@ app.post("/v1/events/:id/dispatch", async (req, res) => {
    * optional override: req.body.civilian_radius_m
    */
   const civilianRadiusChosen = Number(req.body?.civilian_radius_m ?? 3000);
+  console.log("🚨 DISPATCH:", event.id);
 
   console.log(
     `🚨 DISPATCH ${event.id} | helperRadius=${helperRadius} | civilianRadius=${civilianRadiusChosen}`
@@ -624,9 +823,73 @@ app.post("/v1/events/:id/dispatch", async (req, res) => {
 
   // Collect civilian targets
   const civilianTargets = [];
-  for (const c of civilians.values()) {
-    if (!c.opt_in) continue;
-    if (!c.location) continue;
+
+  // Include sender/self token when supplied by client so same device can receive nearby alerts.
+  const selfPushToken =
+    typeof req.body?.self_push_token === "string"
+      ? req.body.self_push_token.trim()
+      : "";
+
+  const requestPushToken =
+    typeof req.body?.token === "string" ? req.body.token.trim() : "";
+
+  const requestVictimUserId =
+    typeof req.body?.victim_user_id === "string" ? req.body.victim_user_id.trim() : "";
+
+  const requestVictimPhone =
+    typeof req.body?.victim_phone === "string" ? req.body.victim_phone.trim() : "";
+
+  const requestVictimName =
+    typeof req.body?.victim_name === "string" ? req.body.victim_name.trim() : "";
+
+  const requestVictimBloodGroup =
+    typeof req.body?.victim_blood_group === "string" ? req.body.victim_blood_group.trim() : "";
+
+  if (!event.victim_user_id && authVictimUserId) {
+    event.victim_user_id = authVictimUserId;
+  }
+
+  if (!event.victim_user_id && requestVictimUserId) {
+    event.victim_user_id = requestVictimUserId;
+  }
+
+  if (!event.phone && requestVictimPhone) {
+    event.phone = requestVictimPhone;
+  }
+
+  if ((!event.name || event.name === "Not Available") && requestVictimName) {
+    event.name = requestVictimName;
+  }
+
+  if ((!event.userName || event.userName === "Not Available") && requestVictimName) {
+    event.userName = requestVictimName;
+  }
+
+  if ((!event.bloodGroup || event.bloodGroup === "Not Available") && requestVictimBloodGroup) {
+    event.bloodGroup = requestVictimBloodGroup;
+  }
+
+  const victimPushToken = [selfPushToken, requestPushToken].find((t) => isValidExpoToken(t)) || "";
+
+  if (victimPushToken) {
+    event.victim_push_token = victimPushToken;
+    events.set(event.id, event);
+  }
+
+  const activeCivilians = Array.from(civilians.values()).filter((c) => {
+    const isCivilian = c.isCivilian === true;
+    const hasToken = typeof c.push_token === "string" && isValidExpoToken(c.push_token.trim());
+    const hasCoords = Number.isFinite(Number(c?.location?.lat)) && Number.isFinite(Number(c?.location?.lng));
+    return isCivilian && hasToken && hasCoords;
+  });
+
+  console.log("📊 Civilian active:", activeCivilians.length);
+
+  if (activeCivilians.length === 0) {
+    console.log("❌ No active civilians");
+  }
+
+  for (const c of activeCivilians) {
 
     const d = distanceMeters(event.location, c.location);
     const ok = d <= civilianRadiusChosen;
@@ -638,6 +901,8 @@ app.post("/v1/events/:id/dispatch", async (req, res) => {
       }`
     );
   }
+
+  console.log("📊 Targets:", civilianTargets.length);
 
   // Build messages
   const helperMsgs = helperTargets.map(({ user, distance_m }) => ({
@@ -665,37 +930,137 @@ app.post("/v1/events/:id/dispatch", async (req, res) => {
   }));
 
 
-  const civilianMsgs = civilianTargets.map(({ user, distance_m }) => ({
+  const tokenDistanceMap = new Map();
+  for (const { user, distance_m } of civilianTargets) {
+    const token = typeof user?.push_token === "string" ? user.push_token.trim() : "";
+    if (!isValidExpoToken(token)) continue;
 
-    to: user.push_token,
-    sound: "default",
-    priority: "high",
+    const lat = Number(user?.location?.lat);
+    const lng = Number(user?.location?.lng);
 
-    title: "🚨 Accident Nearby",
+    const computedDistance =
+      Number.isFinite(lat) && Number.isFinite(lng)
+        ? getDistanceInMeters(event.location.lat, event.location.lng, lat, lng)
+        : Number(distance_m || 0);
 
-    body:
-    `Someone may need help!
+    const prev = tokenDistanceMap.get(token);
+    if (typeof prev !== "number" || computedDistance < prev) {
+      tokenDistanceMap.set(token, computedDistance);
+    }
+  }
 
-    Distance: ${Math.round(distance_m)} meters
+  const uniqueCivilianTokens = [...tokenDistanceMap.keys()];
 
-    Tap to view location`,
+  console.log("📊 Total nearby civilians:", civilianTargets.length);
+  console.log("✅ Unique tokens:", uniqueCivilianTokens.length);
 
-      data: {
-        type: "CIVILIAN_ALERT",
-        eventId: event.id,
-        lat: event.location.lat,
-        lng: event.location.lng,
-        mapLink: `https://maps.google.com/?q=${event.location.lat},${event.location.lng}`
+  let victimUser = null;
+  try {
+    if (!event.victim_user_id && authVictimUserId) {
+      event.victim_user_id = authVictimUserId;
+    }
+
+    if (event.victim_user_id) {
+      victimUser = await User.findById(event.victim_user_id);
+    }
+
+    const phoneForLookup = requestVictimPhone || event.phone;
+    if (!victimUser && phoneForLookup) {
+      const phoneRaw = String(phoneForLookup);
+      const phoneNormalized = normalizePhone(phoneRaw);
+      victimUser = await User.findOne({ phone: phoneRaw });
+
+      if (!victimUser && phoneNormalized) {
+        victimUser = await User.findOne({ phone: phoneNormalized });
       }
-  }));
+
+      if (!victimUser && phoneNormalized.length >= 7) {
+        victimUser = await User.findOne({
+          phone: { $regex: `${phoneNormalized}$` },
+        });
+      }
+    }
+
+    if (!victimUser && victimPushToken) {
+      victimUser = await User.findOne({ push_token: victimPushToken });
+    }
+
+    if (!victimUser && requestPushToken) {
+      victimUser = await User.findOne({ push_token: requestPushToken });
+    }
+
+    if (!victimUser && selfPushToken) {
+      victimUser = await User.findOne({ push_token: selfPushToken });
+    }
+  } catch (err) {
+    console.log("Victim profile lookup error", err.message);
+  }
+
+  const victimName =
+    victimUser?.name || requestVictimName || event.name || event.userName || "Not Available";
+  const victimBloodGroup =
+    victimUser?.bloodGroup || requestVictimBloodGroup || event.bloodGroup || "Not Available";
+  const victimPhone = victimUser?.phone || requestVictimPhone || event.phone || "Not Available";
+
+  event.name = victimName;
+  event.userName = victimName;
+  event.phone = victimPhone;
+  event.bloodGroup = victimBloodGroup;
+  events.set(event.id, event);
+
+  if (!event.name || !event.phone || event.name === "Not Available" || event.phone === "Not Available") {
+    console.log("⚠️ Missing user data");
+  }
+
+  const civilianMsgs = uniqueCivilianTokens.map((token) => {
+    const d = tokenDistanceMap.get(token) || 0;
+    const distText = formatDistance(d);
+    const mapLink = `https://maps.google.com/?q=${event.location.lat},${event.location.lng}`;
+
+    console.log("📍 Distance:", distText);
+
+    const message = {
+      to: token,
+      sound: "default",
+      priority: "high",
+      channelId: "default",
+      title: "🚨 Crash Detected Nearby",
+      body:
+        `Someone may need help!\n\n` +
+        `📍 Distance: ${distText}\n` +
+        `👤 Name: ${victimName}\n` +
+        `🩸 Blood: ${victimBloodGroup}\n` +
+        `📞 Phone: ${victimPhone}\n` +
+        `👉 Tap to view location`,
+      data: {
+        eventId: event.id,
+        type: "CRASH",
+        lat: event.lat,
+        lng: event.lng,
+        distance: Math.round(d),
+        distance_m: Math.round(d),
+        distance_label: distText,
+        mapLink,
+        name: event.name,
+        phone: event.phone,
+        blood: event.bloodGroup,
+        victim_name: victimName,
+        victim_blood_group: victimBloodGroup,
+        victim_phone: victimPhone,
+      },
+    };
+
+    console.log("📤 Sending notification data:", message.data);
+    return message;
+  });
+
+  console.log("📤 Sending:", civilianMsgs.length);
 
     // -------------------- FAMILY ALERT --------------------
 
   let familyMsgs = [];
 
   try {
-
-    const victimUser = await User.findOne({ phone: event.phone });
 
     if (victimUser && victimUser.parentPhone) {
 
@@ -725,9 +1090,18 @@ app.post("/v1/events/:id/dispatch", async (req, res) => {
               type: "FAMILY_ALERT",
               lat: event.location.lat,
               lng: event.location.lng,
-              eventId: event.id
+              eventId: event.id,
+              name: victimName,
+              phone: victimPhone,
+              blood: victimBloodGroup,
+              victim_name: victimName,
+              victim_phone: victimPhone,
+              victim_blood_group: victimBloodGroup
             }
           });
+
+          event.family_push_tokens = [parentUser.push_token];
+          events.set(event.id, event);
 
         }
 
@@ -744,6 +1118,18 @@ app.post("/v1/events/:id/dispatch", async (req, res) => {
   const helperPush = await sendExpoPush(helperMsgs);
   const civilianPush = await sendExpoPush(civilianMsgs);
   const familyPush = await sendExpoPush(familyMsgs);
+
+  const includeDebug = String(req.query?.debug || "") === "1";
+
+  if (!includeDebug) {
+    return res.json({
+      ok: true,
+      message: "SOS dispatched",
+      eventId: event.id,
+      push_sent_helpers: helperPush.sent,
+      push_sent_civilians: civilianPush.sent,
+    });
+  }
 
   res.json({
     ok: true,
@@ -843,21 +1229,192 @@ app.post("/v1/events/:id/transport", async (req, res) => {
 });
 
 // ================= LIVE LOCATION UPDATE =================
-app.post("/v1/events/:id/location", (req, res) => {
+app.post("/v1/events/:id/location", async (req, res) => {
 
   const event = events.get(req.params.id);
 
   if (!event) return res.status(404).json({ error: "Event not found" });
 
-  const { lat, lng } = req.body;
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return res.status(400).json({ error: "Invalid lat/lng" });
+  }
 
   event.location = { lat, lng };
   event.updated_at = new Date().toISOString();
 
+  let pushSentFamily = 0;
+  const now = Date.now();
+  const lastPushAt = event.last_family_location_push_at
+    ? new Date(event.last_family_location_push_at).getTime()
+    : 0;
+  const cooldownMs = 8000;
+  const canPushNow = !lastPushAt || now - lastPushAt >= cooldownMs;
+
+  if (canPushNow) {
+    try {
+      let familyTokens = Array.isArray(event.family_push_tokens)
+        ? event.family_push_tokens.filter((t) => isValidExpoToken(t))
+        : [];
+
+      if (familyTokens.length === 0) {
+        let victimUser = null;
+
+        if (event.victim_user_id) {
+          victimUser = await User.findById(event.victim_user_id).select("parentPhone");
+        }
+
+        const fallbackPhone = event.phone;
+        if (!victimUser && fallbackPhone) {
+          victimUser = await User.findOne({ phone: fallbackPhone }).select("parentPhone");
+        }
+
+        if (victimUser?.parentPhone) {
+          const parentUser = await User.findOne({ phone: victimUser.parentPhone }).select("push_token");
+          if (isValidExpoToken(parentUser?.push_token || "")) {
+            familyTokens = [parentUser.push_token];
+            event.family_push_tokens = familyTokens;
+          }
+        }
+      }
+
+      if (familyTokens.length > 0) {
+        const familyLocationMsgs = familyTokens.map((token) => ({
+          to: token,
+          sound: "default",
+          priority: "high",
+          title: "📍 Family Live Location Update",
+          body:
+            `${event.name || "Your family member"} location updated.` +
+            `\nLat: ${lat.toFixed(5)}  Lng: ${lng.toFixed(5)}`,
+          data: {
+            type: "FAMILY_LOCATION_UPDATE",
+            eventId: event.id,
+            lat,
+            lng,
+            name: event.name || "Not Available",
+            phone: event.phone || "Not Available",
+            blood: event.bloodGroup || "Not Available",
+            victim_name: event.name || "Not Available",
+            victim_phone: event.phone || "Not Available",
+            victim_blood_group: event.bloodGroup || "Not Available",
+            updated_at: new Date().toISOString(),
+          },
+        }));
+
+        const pushResult = await sendExpoPush(familyLocationMsgs);
+        pushSentFamily = Number(pushResult?.sent || 0);
+        event.last_family_location_push_at = new Date().toISOString();
+        event.last_family_location = { lat, lng };
+      }
+    } catch (err) {
+      console.log("Family live location push error", err?.message || err);
+    }
+  }
+
   events.set(event.id, event);
 
-  res.json({ ok: true });
+  res.json({ ok: true, push_sent_family: pushSentFamily });
 
+});
+
+// ================= HELPER MAP OPEN ACK =================
+app.post("/v1/events/:id/helper-arrival", async (req, res) => {
+  const event = events.get(req.params.id);
+  if (!event) return res.status(404).json({ error: "Event not found" });
+
+  const schema = z.object({
+    helper_id: z.string().min(1),
+    helper_name: z.string().min(1).optional(),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid payload",
+      details: parsed.error.flatten(),
+    });
+  }
+
+  const helperId = parsed.data.helper_id.trim();
+  const helperName = (parsed.data.helper_name || "").trim() || helperId;
+  const nowIso = new Date().toISOString();
+
+  const helpersOnWay = Array.isArray(event.helpers_on_way) ? [...event.helpers_on_way] : [];
+  const previousSignature = JSON.stringify(
+    helpersOnWay
+      .map((h) => `${h.helper_id}:${h.helper_name || ""}`)
+      .sort()
+  );
+  const idx = helpersOnWay.findIndex((h) => h.helper_id === helperId);
+
+  if (idx >= 0) {
+    helpersOnWay[idx] = {
+      ...helpersOnWay[idx],
+      helper_name: helperName,
+      acknowledged_at: nowIso,
+    };
+  } else {
+    helpersOnWay.push({
+      helper_id: helperId,
+      helper_name: helperName,
+      acknowledged_at: nowIso,
+    });
+  }
+
+  event.helpers_on_way = helpersOnWay;
+  event.helpers_on_way_count = helpersOnWay.length;
+  event.last_helper_update_at = nowIso;
+  events.set(event.id, event);
+
+  const helperNames = helpersOnWay.map((h) => h.helper_name).filter(Boolean);
+  const helperCount = helperNames.length;
+  const helperPreview = helperNames.slice(0, 3).join(", ");
+  const moreSuffix = helperCount > 3 ? ` +${helperCount - 3} more` : "";
+  const currentSignature = JSON.stringify(
+    helpersOnWay
+      .map((h) => `${h.helper_id}:${h.helper_name || ""}`)
+      .sort()
+  );
+  const helperStateChanged = previousSignature !== currentSignature;
+
+  console.log(
+    `🗺️ Helper map opened | event=${event.id} | helper=${helperName} | totalComing=${helperCount}`
+  );
+
+  let victimPush = { sent: 0 };
+  if (helperStateChanged && isValidExpoToken(event.victim_push_token || "")) {
+    const body =
+      helperCount === 1
+        ? `${helperNames[0]} is coming to help you.`
+        : `${helperCount} civilians are coming: ${helperPreview}${moreSuffix}`;
+
+    victimPush = await sendExpoPush([
+      {
+        to: event.victim_push_token,
+        title: "🟢 Civilian Help On The Way",
+        body,
+        data: {
+          type: "HELPER_COMING",
+          eventId: event.id,
+          helpers_count: helperCount,
+          helper_names: helperNames,
+          updated_at: nowIso,
+        },
+      },
+    ]);
+  }
+
+  return res.json({
+    ok: true,
+    eventId: event.id,
+    helpers_on_way_count: helperCount,
+    helpers_on_way: helpersOnWay,
+    push_sent_victim: victimPush.sent || 0,
+    skipped_duplicate: !helperStateChanged,
+  });
 });
 
 // Get event
@@ -920,7 +1477,10 @@ app.post("/v1/civilians/register", (req, res) => {
   const schema = z.object({
     user_id: z.string().min(1),
     push_token: z.string().nullable().optional(),
-    location: z.object({ lat: z.number(), lng: z.number() }),
+    location: z.object({ lat: z.number(), lng: z.number() }).optional(),
+    name: z.string().optional(),
+    phone: z.string().optional(),
+    bloodGroup: z.string().optional(),
     opt_in: z.boolean().default(true),
   });
 
@@ -932,15 +1492,57 @@ app.post("/v1/civilians/register", (req, res) => {
     });
   }
 
+  if (
+    parsed.data.push_token &&
+    !isValidExpoToken(parsed.data.push_token)
+  ) {
+    return res.status(400).json({
+      error: "Invalid token format",
+    });
+  }
+
+  if (parsed.data.opt_in && !parsed.data.location) {
+    return res.status(400).json({
+      error: "location is required when opt_in=true",
+    });
+  }
+
+  // Keep one authoritative civilian record per push token.
+  if (parsed.data.push_token) {
+    for (const [id, existing] of civilians.entries()) {
+      if (id === parsed.data.user_id) continue;
+      if (existing?.push_token !== parsed.data.push_token) continue;
+
+      civilians.set(id, {
+        ...existing,
+        opt_in: false,
+        isCivilian: false,
+        location: null,
+        lat: null,
+        lng: null,
+        updated_at: new Date().toISOString(),
+      });
+    }
+  }
+
+  const prev = civilians.get(parsed.data.user_id);
+
   const civilian = {
+    ...(prev || {}),
     ...parsed.data,
+    isCivilian: parsed.data.opt_in === true,
+    lat: parsed.data.opt_in ? parsed.data.location?.lat ?? null : null,
+    lng: parsed.data.opt_in ? parsed.data.location?.lng ?? null : null,
+    location: parsed.data.opt_in ? parsed.data.location : null,
     updated_at: new Date().toISOString(),
   };
 
   civilians.set(civilian.user_id, civilian);
-  console.log(
-    `🧑 Civilian ${civilian.opt_in ? "ON" : "OFF"}: ${civilian.user_id} | token=${!!civilian.push_token}`
-  );
+  if (civilian.opt_in) {
+    console.log("🧑 Civilian ON:", civilian.push_token || "no-token");
+  } else {
+    console.log("🧑 Civilian OFF");
+  }
   res.json({ ok: true, civilian });
 });
 

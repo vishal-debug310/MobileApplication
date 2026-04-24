@@ -1,12 +1,13 @@
-import { View, StyleSheet, Pressable, Alert } from "react-native";
+import { StyleSheet, Pressable, Alert } from "react-native";
 import { useEffect } from "react";
 import axios from "axios";
 import * as Location from "expo-location";
 
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
+import { API_BASE_URL } from "../../constants/api";
 
-const API = "http://10.121.183.124:4000";
+const API = API_BASE_URL;
 
 // ⚠️ test event id (later notification se ayega)
 const eventId = "e_test123";
@@ -65,7 +66,7 @@ export default function ExploreScreen() {
 
       });
 
-    } catch (err) {
+    } catch {
 
       console.log("Location send error");
 

@@ -2,10 +2,11 @@ import React, { createContext, useState, useEffect } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import axios from "axios";
 import * as Notifications from "expo-notifications";
+import { API_BASE_URL } from "../constants/api";
 
 export const AuthContext = createContext<any>(null);
 
-const API = "http://10.121.183.124:4000";
+const API = API_BASE_URL;
 
 export const AuthProvider = ({ children }: any) => {
 

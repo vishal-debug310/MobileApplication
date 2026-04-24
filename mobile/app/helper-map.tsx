@@ -1,15 +1,17 @@
-import { View, StyleSheet, Pressable, Linking, Alert } from "react-native";
+import { View, StyleSheet, Pressable, Linking, Alert, Platform } from "react-native";
 import MapView, { Marker } from "react-native-maps";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import axios from "axios";
 import * as Location from "expo-location";
 
 import { ThemedText } from "@/components/themed-text";
 import { useLocalSearchParams } from "expo-router";
+import { API_BASE_URL } from "../constants/api";
 
-const API = "http://10.121.183.124:4000";
+const API = API_BASE_URL;
 
 export default function HelperMap() {
+  const canUseNativeMap = Platform.OS !== "android";
 
   // ---------------- PARAMS FROM NOTIFICATION ----------------
   const params = useLocalSearchParams();
@@ -27,8 +29,28 @@ export default function HelperMap() {
   const [myLocation,setMyLocation] = useState<any>(null);
   const [distance,setDistance] = useState<number>(0);
 
+  // ---------------- DISTANCE CALCULATION ----------------
+  const calculateDistance = useCallback((a:any,b:any) => {
+
+    const R=6371;
+
+    const dLat=(b.lat-a.lat)*Math.PI/180;
+    const dLng=(b.lng-a.lng)*Math.PI/180;
+
+    const x=
+      Math.sin(dLat/2)**2+
+      Math.cos(a.lat*Math.PI/180)*
+      Math.cos(b.lat*Math.PI/180)*
+      Math.sin(dLng/2)**2;
+
+    const d=2*R*Math.asin(Math.sqrt(x));
+
+    setDistance(Number((d*1000).toFixed(0)));
+
+  }, []);
+
   // ---------------- LOAD EVENT LOCATION ----------------
-  async function loadEvent(){
+  const loadEvent = useCallback(async () => {
 
     try{
 
@@ -54,10 +76,10 @@ export default function HelperMap() {
       console.log("Event load failed");
     }
 
-  }
+  }, [calculateDistance, eventId, myLocation]);
 
   // ---------------- GET USER LOCATION ----------------
-  async function loadMyLocation(){
+  const loadMyLocation = useCallback(async () => {
 
     try{
 
@@ -85,27 +107,7 @@ export default function HelperMap() {
       console.log("Location error");
     }
 
-  }
-
-  // ---------------- DISTANCE CALCULATION ----------------
-  function calculateDistance(a:any,b:any){
-
-    const R=6371;
-
-    const dLat=(b.lat-a.lat)*Math.PI/180;
-    const dLng=(b.lng-a.lng)*Math.PI/180;
-
-    const x=
-      Math.sin(dLat/2)**2+
-      Math.cos(a.lat*Math.PI/180)*
-      Math.cos(b.lat*Math.PI/180)*
-      Math.sin(dLng/2)**2;
-
-    const d=2*R*Math.asin(Math.sqrt(x));
-
-    setDistance(Number((d*1000).toFixed(0)));
-
-  }
+  }, [calculateDistance, eventLocation]);
 
   // ---------------- INITIAL LOAD ----------------
   useEffect(()=>{
@@ -113,7 +115,7 @@ export default function HelperMap() {
     loadEvent();
     loadMyLocation();
 
-  },[]);
+  }, [loadEvent, loadMyLocation]);
 
   // ---------------- NAVIGATE ----------------
   function navigate(){
@@ -146,24 +148,30 @@ export default function HelperMap() {
 
     <View style={styles.container}>
 
-      <MapView
-        style={{flex:1}}
-        region={{
-          latitude:eventLocation.lat,
-          longitude:eventLocation.lng,
-          latitudeDelta:0.01,
-          longitudeDelta:0.01
-        }}
-      >
-
-        <Marker
-          coordinate={{
+      {canUseNativeMap ? (
+        <MapView
+          style={{flex:1}}
+          region={{
             latitude:eventLocation.lat,
-            longitude:eventLocation.lng
+            longitude:eventLocation.lng,
+            latitudeDelta:0.01,
+            longitudeDelta:0.01
           }}
-        />
+        >
 
-      </MapView>
+          <Marker
+            coordinate={{
+              latitude:eventLocation.lat,
+              longitude:eventLocation.lng
+            }}
+          />
+
+        </MapView>
+      ) : (
+        <View style={styles.fallbackMap}>
+          <ThemedText style={styles.fallbackText}>Map preview unavailable on this Android build.</ThemedText>
+        </View>
+      )}
 
       <View style={styles.panel}>
 
@@ -209,6 +217,19 @@ const styles=StyleSheet.create({
     shadowOpacity:0.2,
     shadowRadius:10,
     elevation:5
+  },
+  fallbackMap:{
+    flex:1,
+    alignItems:"center",
+    justifyContent:"center",
+    backgroundColor:"#111827",
+    paddingHorizontal:20
+  },
+  fallbackText:{
+    color:"#fff",
+    textAlign:"center",
+    fontWeight:"700",
+    fontSize:16
   },
 
   distance:{

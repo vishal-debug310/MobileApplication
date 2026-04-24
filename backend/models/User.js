@@ -89,10 +89,9 @@ const userSchema = new mongoose.Schema({
 
 });
 
-// ⭐ Auto update updatedAt
-userSchema.pre("save", function (next) {
+// Auto update updatedAt before each save
+userSchema.pre("save", function () {
   this.updatedAt = Date.now();
-  next();
 });
 
 module.exports = mongoose.model("User", userSchema);

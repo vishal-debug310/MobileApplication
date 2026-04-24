@@ -36,32 +36,65 @@ router.post("/signup", async (req, res) => {
       });
     }
 
+    const normalizedEmail = email.toLowerCase();
+    const isGoogleAuth = password === "google-auth";
+
     const existing = await User.findOne({
-      email: email.toLowerCase()
+      email: normalizedEmail,
     });
 
-    if (existing)
-      return res.status(400).json({
-        error: "Email already exists"
+    if (existing) {
+      if (!isGoogleAuth) {
+        return res.status(400).json({
+          error: "Email already exists",
+        });
+      }
+
+      const authToken = jwt.sign(
+        { id: existing._id },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      return res.json({
+        token: authToken,
+        message: "Login successful",
       });
+    }
 
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await User.create({
       name,
-      email: email.toLowerCase(),
+      email: normalizedEmail,
       password: hashedPassword,
+      verified: isGoogleAuth,
     });
 
-    const token = jwt.sign(
+    if (isGoogleAuth) {
+      const authToken = jwt.sign(
+        { id: user._id },
+        process.env.JWT_SECRET,
+        { expiresIn: "7d" }
+      );
+
+      return res.json({
+        token: authToken,
+        message: "Login successful",
+      });
+    }
+
+    const verifyToken = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
       { expiresIn: "1d" }
     );
 
-    const verifyLink =
-  `http://10.121.183.124:4000/v1/auth/verify/${token}`;
-      // `http://localhost:4000/v1/auth/verify/${token}`;
+    const verifyBase =
+      process.env.PUBLIC_BASE_URL ||
+      `${req.protocol}://${req.get("host")}`;
+
+    const verifyLink = `${verifyBase}/v1/auth/verify/${verifyToken}`;
 
     await transporter.sendMail({
       from: process.env.EMAIL_USER,
@@ -76,12 +109,38 @@ router.post("/signup", async (req, res) => {
 
     res.json({
       message:
-        "Signup successful. Please check your email to verify."
+        "Signup successful. Please check your email to verify.",
     });
 
   } catch (err) {
 
+    console.error("Signup route error:", err);
+
     res.status(500).json({ error: err.message });
+
+  }
+
+});
+
+// ======================================================
+// VERIFY EMAIL
+// ======================================================
+
+router.get("/verify/:token", async (req, res) => {
+
+  try {
+
+    const decoded = jwt.verify(req.params.token, process.env.JWT_SECRET);
+
+    await User.findByIdAndUpdate(decoded.id, {
+      verified: true,
+    });
+
+    res.send("Email verified successfully. You can now login.");
+
+  } catch {
+
+    res.status(400).send("Invalid or expired verification link.");
 
   }
 

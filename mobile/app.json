@@ -7,20 +7,25 @@
     "icon": "./assets/images/icon.png",
     "scheme": "mobile",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "config": {
+        "googleMapsApiKey": "AIzaSyBelqDfjoJLu6fbL_vkSv-iTQ3QsD-s1Ao"
+      }
     },
     "android": {
       "googleServicesFile": "./google-services.json",
-      "usesCleartextTraffic": true,
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyBelqDfjoJLu6fbL_vkSv-iTQ3QsD-s1Ao"
+        }
+      },
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
       "package": "com.anonymous.mobile"
     },
@@ -31,6 +36,7 @@
     "plugins": [
       "expo-router",
       "expo-notifications",
+      "@react-native-voice/voice",
       [
         "expo-splash-screen",
         {
@@ -45,11 +51,6 @@
       ],
       "expo-web-browser"
     ],
-    "notification": {
-      "icon": "./assets/images/icon.png",
-      "color": "#0F172A",
-      "androidMode": "default"
-    },
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
@@ -57,8 +58,9 @@
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "044418c3-ddc6-429a-8f63-5e21cd73eaf6"
+        "projectId": "77bd673b-a97b-4fbd-8534-825c9e759d18"
       }
-    }
+    },
+    "owner": "vishalkumar7292"
   }
 }

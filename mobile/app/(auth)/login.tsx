@@ -15,8 +15,9 @@ import GradientButton from "../../components/GradientButton";
 import ParticlesBackground from "../../components/ParticlesBackground";
 import { Ionicons } from "@expo/vector-icons";
 import axios, { AxiosError } from "axios";
+import { API_BASE_URL } from "../../constants/api";
 
-const API = "http://10.121.183.124:4000";
+const API = API_BASE_URL;
 
 export default function Login() {
 
@@ -178,7 +179,7 @@ export default function Login() {
         <View style={styles.signupRow}>
 
           <Text style={{ color: "#aaa" }}>
-            Don't have an account?
+            {"Don't have an account?"}
           </Text>
 
           <Pressable

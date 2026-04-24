@@ -1,0 +1,11 @@
+# Prevent local Android Gradle cache/lock files from being archived
+android/.gradle/
+android/build/
+
+# Keep upload lean and avoid transient local artifacts
+.expo/
+node_modules/
+
+# Local IDE/system files
+.vscode/
+*.log
